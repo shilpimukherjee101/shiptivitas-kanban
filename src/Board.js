@@ -1,5 +1,5 @@
 import React from 'react';
-import Dragula from 'dragula';
+import dragula from 'dragula';
 import 'dragula/dist/dragula.css';
 import Swimlane from './Swimlane';
 import './Board.css';
@@ -51,10 +51,56 @@ export default class Board extends React.Component {
     }));
   }
   renderSwimlane(name, clients, ref) {
+    
     return (
       <Swimlane name={name} clients={clients} dragulaRef={ref}/>
     );
   }
+
+componentDidMount() {
+  const containers = [
+    this.swimlanes.backlog.current,
+    this.swimlanes.inProgress.current,
+    this.swimlanes.complete.current,
+  ];
+
+  const drake = dragula(containers);
+
+drake.on('drop', (el, target, source, sibling) => {
+  drake.cancel(true); // 🔴 VERY IMPORTANT
+
+  const id = el.getAttribute('data-id');
+
+  const statusMap = {
+    'Backlog': 'backlog',
+    'In Progress': 'in-progress',
+    'Complete': 'complete'
+  };
+
+  const laneTitle = target.parentNode.querySelector('.Swimlane-title').innerText;
+  const newStatus = statusMap[laneTitle];
+
+  this.setState(prevState => {
+    const allClients = [
+      ...prevState.clients.backlog,
+      ...prevState.clients.inProgress,
+      ...prevState.clients.complete
+    ];
+
+    const updatedClients = allClients.map(client =>
+      client.id === id ? { ...client, status: newStatus } : client
+    );
+
+    return {
+      clients: {
+        backlog: updatedClients.filter(c => c.status === 'backlog'),
+        inProgress: updatedClients.filter(c => c.status === 'in-progress'),
+        complete: updatedClients.filter(c => c.status === 'complete'),
+      }
+    };
+  });
+});
+}
 
   render() {
     return (
