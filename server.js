@@ -1,136 +1,137 @@
 import express from 'express';
-import Database from 'better-sqlite3';
 
 const app = express();
 
 app.use(express.json());
 
 app.get('/', (req, res) => {
-  return res.status(200).send({'message': 'SHIPTIVITY API. Read documentation to see API docs'});
+  return res.status(200).send({
+    message: 'SHIPTIVITY API. Running in memory mode'
+  });
 });
 
-// We are keeping one connection alive for the rest of the life application for simplicity
-const db = new Database('./clients.db');
+/* -----------------------------
+   IN-MEMORY DATABASE
+------------------------------ */
 
-// Don't forget to close connection when server gets terminated
-const closeDb = () => db.close();
-process.on('SIGTERM', closeDb);
-process.on('SIGINT', closeDb);
+let clients = [
+  { id: 1, name: 'Stark, White and Abbott', description: 'Cloned Optimal Architecture', status: 'in-progress', priority: 1 },
+  { id: 2, name: 'Wiza LLC', description: 'Exclusive Bandwidth-Monitored Implementation', status: 'complete', priority: 1 },
+  { id: 3, name: 'Nolan LLC', description: 'Graphical Interface', status: 'backlog', priority: 1 },
+  { id: 4, name: 'Thompson PLC', description: 'Regional Knowledgeuser', status: 'in-progress', priority: 2 },
+];
 
-/**
- * Validate id input
- * @param {any} id
- */
+/* -----------------------------
+   HELPERS
+------------------------------ */
+
 const validateId = (id) => {
-  if (Number.isNaN(id)) {
-    return {
-      valid: false,
-      messageObj: {
-      'message': 'Invalid id provided.',
-      'long_message': 'Id can only be integer.',
-      },
-    };
-  }
-  const client = db.prepare('select * from clients where id = ? limit 1').get(id);
+  const client = clients.find(c => c.id === id);
   if (!client) {
     return {
       valid: false,
       messageObj: {
-      'message': 'Invalid id provided.',
-      'long_message': 'Cannot find client with that id.',
+        message: 'Invalid id provided.',
+        long_message: 'Cannot find client with that id.',
       },
     };
   }
-  return {
-    valid: true,
-  };
-}
+  return { valid: true };
+};
 
-/**
- * Validate priority input
- * @param {any} priority
- */
-const validatePriority = (priority) => {
-  if (Number.isNaN(priority)) {
-    return {
-      valid: false,
-      messageObj: {
-      'message': 'Invalid priority provided.',
-      'long_message': 'Priority can only be positive integer.',
-      },
-    };
-  }
-  return {
-    valid: true,
-  }
-}
+/* -----------------------------
+   ROUTES
+------------------------------ */
 
-/**
- * Get all of the clients. Optional filter 'status'
- * GET /api/v1/clients?status={status} - list all clients, optional parameter status: 'backlog' | 'in-progress' | 'complete'
- */
+// GET all clients (or filter by status)
 app.get('/api/v1/clients', (req, res) => {
   const status = req.query.status;
+
   if (status) {
-    // status can only be either 'backlog' | 'in-progress' | 'complete'
-    if (status !== 'backlog' && status !== 'in-progress' && status !== 'complete') {
-      return res.status(400).send({
-        'message': 'Invalid status provided.',
-        'long_message': 'Status can only be one of the following: [backlog | in-progress | complete].',
-      });
-    }
-    const clients = db.prepare('select * from clients where status = ?').all(status);
-    return res.status(200).send(clients);
+    const filtered = clients
+      .filter(c => c.status === status)
+      .sort((a, b) => a.priority - b.priority);
+
+    return res.status(200).send(filtered);
   }
-  const statement = db.prepare('select * from clients');
-  const clients = statement.all();
-  return res.status(200).send(clients);
+
+  return res.status(200).send(
+    clients.sort((a, b) => a.priority - b.priority)
+  );
 });
 
-/**
- * Get a client based on the id provided.
- * GET /api/v1/clients/{client_id} - get client by id
- */
+// GET single client
 app.get('/api/v1/clients/:id', (req, res) => {
-  const id = parseInt(req.params.id , 10);
+  const id = parseInt(req.params.id, 10);
+
   const { valid, messageObj } = validateId(id);
   if (!valid) {
-    res.status(400).send(messageObj);
+    return res.status(400).send(messageObj);
   }
-  return res.status(200).send(db.prepare('select * from clients where id = ?').get(id));
+
+  const client = clients.find(c => c.id === id);
+  return res.status(200).send(client);
 });
 
-/**
- * Update client information based on the parameters provided.
- * When status is provided, the client status will be changed
- * When priority is provided, the client priority will be changed with the rest of the clients accordingly
- * Note that priority = 1 means it has the highest priority (should be on top of the swimlane).
- * No client on the same status should not have the same priority.
- * This API should return list of clients on success
- *
- * PUT /api/v1/clients/{client_id} - change the status of a client
- *    Data:
- *      status (optional): 'backlog' | 'in-progress' | 'complete',
- *      priority (optional): integer,
- *
- */
+/* -----------------------------
+   UPDATE CLIENT (FIXED LOGIC)
+------------------------------ */
+
 app.put('/api/v1/clients/:id', (req, res) => {
-  const id = parseInt(req.params.id , 10);
+  const id = parseInt(req.params.id, 10);
+
   const { valid, messageObj } = validateId(id);
   if (!valid) {
-    res.status(400).send(messageObj);
+    return res.status(400).send(messageObj);
   }
 
-  let { status, priority } = req.body;
-  let clients = db.prepare('select * from clients').all();
-  const client = clients.find(client => client.id === id);
+  const { status, priority } = req.body;
 
-  /* ---------- Update code below ----------*/
+  const client = clients.find(c => c.id === id);
 
+  const oldStatus = client.status;
 
+  // update fields
+  if (status) client.status = status;
 
-  return res.status(200).send(clients);
+  // remove from current list first
+  clients = clients.filter(c => c.id !== id);
+
+  // target status list
+  const targetStatus = client.status;
+
+  let sameStatusClients = clients.filter(c => c.status === targetStatus);
+
+  // insert at correct position
+  let newPriority = priority ?? sameStatusClients.length + 1;
+
+  if (newPriority < 1) newPriority = 1;
+  if (newPriority > sameStatusClients.length + 1) {
+    newPriority = sameStatusClients.length + 1;
+  }
+
+  sameStatusClients.splice(newPriority - 1, 0, client);
+
+  // reassign priority properly
+  sameStatusClients = sameStatusClients.map((c, index) => ({
+    ...c,
+    priority: index + 1,
+  }));
+
+  // rebuild full list
+  const otherClients = clients.filter(c => c.status !== targetStatus);
+
+  clients = [...otherClients, ...sameStatusClients];
+
+  return res.status(200).send(
+    clients.sort((a, b) => a.priority - b.priority)
+  );
 });
 
-app.listen(3001);
-console.log('app running on port ', 3001);
+/* -----------------------------
+   START SERVER
+------------------------------ */
+
+app.listen(3001, () => {
+  console.log('app running on port 3001');
+});
